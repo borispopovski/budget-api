@@ -32,6 +32,14 @@ public class JwtFilter extends OncePerRequestFilter {
     private final UserRepository userRepository;
     private final HandlerExceptionResolver handlerExceptionResolver;
 
+    @Override
+    protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
+        String path = request.getServletPath();
+        return path.equals("/api/auth/login")
+                || path.equals("/api/auth/register")
+                || path.equals("/api/auth/forgot-password")
+                || path.equals("/api/auth/reset-password");
+    }
 
     @Override
     protected void doFilterInternal(
@@ -45,7 +53,7 @@ public class JwtFilter extends OncePerRequestFilter {
             return;
         }
 
-        String token = headerValue.substring(JwtConstants.TOKEN_PREFIX.length());
+        String token = headerValue.substring(JwtConstants.TOKEN_PREFIX.length()).trim();
 
         try {
             String email = jwtHelper.extractUsername(token);
