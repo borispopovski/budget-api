@@ -13,6 +13,8 @@ import mk.mdt.budgetapi.mapper.InvoiceMapper;
 import mk.mdt.budgetapi.repository.ContractRepository;
 import mk.mdt.budgetapi.repository.InvoiceRepository;
 import mk.mdt.budgetapi.service.InvoiceService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -41,6 +43,12 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     @Override
+    public Page<InvoiceResponse> findPage(String search, Pageable pageable) {
+        return invoiceRepository.search(search.trim(), pageable)
+                .map(invoiceMapper::toInvoiceResponse);
+    }
+
+    @Override
     @Transactional
     public InvoiceResponse create(InvoiceRequest invoiceRequest) {
         log.debug("Creating invoice for contract {}, amount={}", invoiceRequest.contractId(), invoiceRequest.amount());
@@ -63,19 +71,37 @@ public class InvoiceServiceImpl implements InvoiceService {
     public Optional<InvoiceResponse> update(Long id, InvoiceRequest invoiceRequest) {
         return invoiceRepository.findById(id)
                 .map(existingInvoice -> {
+                    Contract previousContract = existingInvoice.getContract();
+                    Long previousContractId = previousContract.getId();
+                    Long requestedContractId = invoiceRequest.contractId();
+                    Contract contract;
+                    Contract contractToRefresh = null;
 
-                    Contract contract = getContractWithLock(existingInvoice.getContract().getId());
-
-                    BigDecimal difference = invoiceRequest.amount()
-                            .subtract(existingInvoice.getAmount());
-
-                    validateContractBalance(contract, difference);
+                    if (previousContractId.equals(requestedContractId)) {
+                        contract = getContractWithLock(previousContractId);
+                        BigDecimal difference = invoiceRequest.amount()
+                                .subtract(existingInvoice.getAmount());
+                        validateContractBalance(contract, difference);
+                    } else {
+                        Long firstId = Math.min(previousContractId, requestedContractId);
+                        Long secondId = Math.max(previousContractId, requestedContractId);
+                        Contract first = getContractWithLock(firstId);
+                        Contract second = getContractWithLock(secondId);
+                        Contract previous = firstId.equals(previousContractId) ? first : second;
+                        contract = firstId.equals(requestedContractId) ? first : second;
+                        validateContractBalance(contract, invoiceRequest.amount());
+                        existingInvoice.setContract(contract);
+                        contractToRefresh = previous;
+                    }
 
                     existingInvoice.setAmount(invoiceRequest.amount());
                     existingInvoice.setDate(invoiceRequest.date());
 
                     Invoice updated = invoiceRepository.save(existingInvoice);
 
+                    if (contractToRefresh != null) {
+                        updateRemainingAmount(contractToRefresh);
+                    }
                     updateRemainingAmount(contract);
 
                     log.info("Invoice updated: id={}, contractId={}", id, contract.getId());
